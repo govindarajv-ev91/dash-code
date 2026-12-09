@@ -299,6 +299,13 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
       const exportRevenue = buildRevenueReport(exportRows, filters, viewMode)
       const periods = exportRevenue.periods
       const exportRiders = buildRiderReport(exportRows, filters, viewMode, periods)
+      const cityRiders = buildClientPeriodCityExport({
+        allRows: exportRows,
+        listedRows: exportRows,
+        filters,
+        mode: viewMode,
+        selectedTable: 'client-riders',
+      }).summarySheets[0]
       const exportSources = buildClientSourceReport(exportRows, {
         mode: viewMode,
         periods,
@@ -324,6 +331,7 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
           { name: `${viewMode} Riders`, rows: matrix(exportRiders.rows, exportRiders), totalRowIndex: exportRiders.rows.length },
           { name: `${viewMode} Sources`, rows: sourceExport, totalRowIndex: 0 },
           { name: `${viewMode} Source Revenue`, rows: sourceRevenueExport, totalRowIndex: 0 },
+          { ...cityRiders, name: `${viewMode} City Client Riders` },
         ],
       }, `ev91-client-trend-${viewMode}-${todayKey()}.xlsx`)
     } catch (err) {

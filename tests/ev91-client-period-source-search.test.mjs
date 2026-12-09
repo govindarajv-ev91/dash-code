@@ -80,6 +80,15 @@ test('client revenue includes all sources while rider/source tables retain activ
     const revenue = exported.summarySheets[0].rows.at(-1)
     assert.equal(revenue.Total, 1850)
     assert.equal(exported.summarySheets[1].rows.at(-1).Total, 6)
+    assert.equal(exported.summarySheets.length, 5)
+    const cityRiders = exported.summarySheets[4]
+    assert.equal(cityRiders.name, `${mode} City Client Riders`)
+    assert.deepEqual(cityRiders.totalRowIndices, [0])
+    const cityCounts = mode === 'weekly' ? { 'Week 15': 5, 'Week 16': 1 } : { 'Apr 2026': 6 }
+    assert.deepEqual(cityRiders.rows, [
+      { City: 'Chennai', Client: 'Total', ...cityCounts, Total: 6 },
+      { City: 'Chennai', Client: 'Blinkit', ...cityCounts, Total: 6 },
+    ])
     const sourceRevenue = exported.summarySheets[3].rows
     for (const name of ['Alpha Team', 'Beta Team', 'Unlisted', 'Wrong city', 'Unknown']) {
       assert.ok(sourceRevenue.some((row) => row.Source === name), `${name} remains exported`)
@@ -288,6 +297,11 @@ test('monthly client and source rider counts deduplicate weeks in the tables and
   assert.deepEqual(exported.periods, ['Apr 2026', 'May 2026'])
   assert.deepEqual(exported.summarySheets[1].rows.find((row) => row.Name === 'Blinkit'),
     { Name: 'Blinkit', 'Apr 2026': 3, 'May 2026': 1, Total: 4 })
+  assert.deepEqual(exported.summarySheets[4].rows, [
+    { City: 'Chennai', Client: 'Total', 'Apr 2026': 4, 'May 2026': 1, Total: 5 },
+    { City: 'Chennai', Client: 'Blinkit', 'Apr 2026': 3, 'May 2026': 1, Total: 4 },
+    { City: 'Chennai', Client: 'Swiggy', 'Apr 2026': 1, 'May 2026': 0, Total: 1 },
+  ])
   assert.deepEqual(exported.summarySheets[2].rows.find((row) => row.Source === 'Alpha Team'),
     { Source: 'Alpha Team', 'Apr 2026': 2, 'May 2026': 1 })
   assert.equal(exported.summarySheets[0].rows.at(-1).Total, 1750)

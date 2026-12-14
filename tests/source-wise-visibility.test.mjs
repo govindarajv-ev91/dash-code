@@ -42,6 +42,7 @@ const server = await createServer({
         return globalThis.__sourceWiseMaster;
       }`
       if (path.endsWith('/src/lib/orderUploadDb.js')) return `${code}
+        fetchFirstPositiveOrderHistoryForWorkers = async () => globalThis.__sourceWiseHistory || [];
         fetchOrderUploadMonths = async () => ['Jun-2026'];
         fetchOrderUploadsForDateRange = async (from, to) => {
           globalThis.__sourceWiseOrderFetches.push({ from, to });
@@ -51,7 +52,7 @@ const server = await createServer({
         fetchEv91OverallStatusAll = async () => ({ data: [] });
         fetchEv91CurrentStatusAll = async () => ({ data: [] });`
       if (path.endsWith('/src/lib/ev91OnboardingPending.js')) return `${code}
-        fetchEv91ClientMappingAll = async () => ({ data: [] });`
+        fetchEv91ClientMappingAll = async () => ({ data: globalThis.__sourceWiseMapping || [] });`
     },
   }],
 })
@@ -323,7 +324,7 @@ test('one workbook always includes both reports with distinct-client riders dedu
     await act(async () => button(tab).click())
     await downloadExcel(button('Download Excel'))
     const book = globalThis.__sourceWiseWorkbook
-    assert.deepEqual(book.SheetNames, ['Source by Client', 'Source Total', 'Raw Orders', 'Active Summary', 'Client Active Windows'])
+    assert.deepEqual(book.SheetNames, ['Source by Client', 'Source Total', 'Raw Orders', 'Inactive Rider List', 'Active Summary', 'FL Raw', 'Client Active Windows'])
     const clientRows = sheetRows(book, 'Source by Client')
     const [sourceRow] = sheetRows(book, 'Source Total')
     for (const name of ['Source by Client', 'Source Total']) {
@@ -406,4 +407,68 @@ test('rider city correction applies to the page, both Excel reports, raw rows an
   await downloadExcel(button('Download Excel'))
   assert.equal(sheetRows(globalThis.__sourceWiseWorkbook, 'Raw Orders').length, 6)
   assert.deepEqual(globalThis.__sourceWiseOrders, original)
+})
+
+test('inactive sheet includes historical dates, EV91 ID and contacts, filtered by city/client in both tabs', async (t) => {
+  const previousOrders = globalThis.__sourceWiseOrders
+  t.after(() => {
+    globalThis.__sourceWiseOrders = previousOrders
+    delete globalThis.__sourceWiseHistory
+    delete globalThis.__sourceWiseMapping
+  })
+  globalThis.__sourceWiseOrders = [
+    { worker_code: 'A1', client: 'Zomato', date_record: '2026-06-05', delivered: 10 },
+    { worker_code: 'A1', client: 'Zomato', date_record: '2026-06-06', delivered: 5 },
+    { worker_code: 'A1', client: 'Amazon', date_record: '2026-06-26', delivered: 8 },
+    { worker_code: 'A1', client: 'Amazon', date_record: '2026-06-28', delivered: 8 },
+    { worker_code: 'A2', client: 'Zomato', date_record: '2026-06-26', delivered: 4 },
+    { worker_code: 'A2', client: 'Zomato', date_record: '2026-06-28', delivered: 4 },
+    { worker_code: 'ZERO', client: 'Zomato', date_record: '2026-06-05', delivered: 0 },
+    { worker_code: 'D1', client: 'Zomato', date_record: '2026-06-05', delivered: 9, city: 'Delhi' },
+  ].map((row, id) => ({ city: 'Bengaluru', type1: 'NON-EV', ...row, id }))
+  globalThis.__sourceWiseHistory = [
+    { worker_code: 'A1', client: 'Zomato', date_record: '2026-05-01', delivered: 2 },
+    { worker_code: 'A1', client: 'Zomato', date_record: '2026-08-01', delivered: 2 },
+    { worker_code: 'A1', client: 'Amazon', date_record: '2026-04-01', delivered: 2 },
+  ]
+  globalThis.__sourceWiseMapping = [{ clientId: 'A1', ev91RiderId: '000091' }]
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  t.after(async () => { await act(async () => root.unmount()); container.remove() })
+  await act(async () => root.render(createElement(SourceWise, { onboardingData: [
+    { rider_id_details: 'A1', source_name: 'Beta Team', rider_name: 'Test Rider', rider_mobile_number: '09876543210' },
+    { rider_id_details: 'A2', source_name: 'Alpha Team' },
+  ] })))
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+  const button = (text) => [...container.querySelectorAll('button')].find((node) => node.textContent.trim() === text)
+  const pick = async (label, value) => {
+    const select = [...container.querySelectorAll('label')].find((node) => node.querySelector('span')?.textContent.trim() === label)
+    await act(async () => select.querySelector('button').click())
+    await act(async () => [...document.querySelectorAll('[role="option"]')].find((node) => node.textContent === value).click())
+  }
+  await pick('City', 'Bengaluru')
+  await pick('Client', 'Zomato')
+  for (const tab of ['By Client', 'Source Total']) {
+    await act(async () => button(tab).click())
+    await downloadExcel(button('Download Excel'))
+    const book = globalThis.__sourceWiseWorkbook
+    const rows = sheetRows(book, 'Inactive Rider List')
+    assert.equal(rows.length, 1)
+    assert.deepEqual(Object.fromEntries(['Source', 'City', 'Client', 'Rider ID', 'EV91 ID', 'Rider Name', 'Phone',
+      'Working Start Date', 'Last Working Date', 'Inactive Date', 'Days Without Orders', 'Activity Checked Through',
+      'Total Order', 'Source Status'].map((key) => [key, rows[0][key]])), {
+      Source: 'Beta Team', City: 'Bengaluru', Client: 'Zomato', 'Rider ID': 'A1', 'EV91 ID': '000091',
+      'Rider Name': 'Test Rider', Phone: '09876543210', 'Working Start Date': '2026-05-01',
+      'Last Working Date': '2026-06-06', 'Inactive Date': '2026-06-10', 'Days Without Orders': 21,
+      'Activity Checked Through': '2026-06-27', 'Total Order': 15, 'Source Status': 'In Active',
+    })
+  }
+  // A historical return inside the activity window prevents a false inactive entry.
+  globalThis.__sourceWiseHistory.push({ worker_code: 'A1', client: 'Zomato', date_record: '2026-06-25', delivered: 1 })
+  await downloadExcel(button('Download Excel'))
+  const book = globalThis.__sourceWiseWorkbook
+  assert.deepEqual(sheetRows(book, 'Inactive Rider List'), [])
+  const [headers] = XLSX.utils.sheet_to_json(book.Sheets['Inactive Rider List'], { header: 1 })
+  assert.ok(headers.includes('EV91 ID') && headers.includes('Inactive Date'))
 })

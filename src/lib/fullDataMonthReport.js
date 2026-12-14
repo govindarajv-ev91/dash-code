@@ -1,3 +1,5 @@
+import { sourceActiveWindowDateKeys } from './sourceWiseInactiveRiders.js'
+export { sourceActiveWindowDateKeys } from './sourceWiseInactiveRiders.js'
 import {
   differenceInCalendarDays,
   eachDayOfInterval,
@@ -548,13 +550,6 @@ export function attachSourceWiseFlLast10Counts(rows = [], counts, byClient = fal
     const riders = (byClient ? counts?.byClient : counts?.bySource)?.get(key)
     return { ...row, 'FL Count (first order, last 10 days)': riders?.size || 0 }
   })
-}
-
-/** Source Wise: 4 calendar days immediately before end date (e.g. Sep 01 → Aug 28–31). */
-export function sourceActiveWindowDateKeys(endDateKey) {
-  const endDate = startOfDay(parseISO(endDateKey))
-  if (Number.isNaN(endDate.getTime())) return []
-  return [1, 2, 3, 4].map((n) => format(subDays(endDate, n), 'yyyy-MM-dd')).sort()
 }
 
 function sourceActiveWindowHasOrders(orderIndex, endDateKey) {

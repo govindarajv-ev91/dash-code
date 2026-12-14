@@ -34,6 +34,7 @@ import {
   buildSourceWiseFlLast10Counts,
   attachSourceWiseFlLast10Counts,
 } from './lib/fullDataMonthReport'
+import { SOURCE_INACTIVE_RIDER_COLUMNS, buildSourceWiseInactiveRiderRows } from './lib/sourceWiseInactiveRiders.js'
 import { fetchRiderOnboardingRows } from './lib/riderOnboardingDb'
 import { fetchEv91ClientMappingAll } from './lib/ev91OnboardingPending'
 import { dedupeCanonicalCities, normalizeSummaryCity } from './lib/citySummaryAliases'
@@ -770,6 +771,18 @@ export default function SourceWiseData({ onboardingData = [], kycData = [] }) {
         fromKey: dateFrom, toKey: dateTo, byClient: true, summaryRows: clientRows, riderCityIndex,
       })
       sheets.push({ name: 'Raw Orders', rows: withSourceStatus(rawRows), headers: withStatusColumn(SOURCE_RAW_ORDER_COLUMNS) })
+      const inactiveOptions = {
+        windowEnd: clientReport.windowEnd, clientWindows: clientReport.clientWindows, useLatestClientData,
+      }
+      const inactiveCandidates = buildSourceWiseInactiveRiderRows(rawRows, clientOrderRows, [], inactiveOptions)
+      const inactiveHistory = inactiveCandidates.length
+        ? await fetchFirstPositiveOrderHistoryForWorkers([...new Set(inactiveCandidates.map((row) => row['Rider ID']))], { force: true })
+        : []
+      const inactiveRows = buildSourceWiseInactiveRiderRows(rawRows, clientOrderRows, inactiveHistory, inactiveOptions)
+      sheets.push({
+        name: 'Inactive Rider List', rows: withSourceStatus(inactiveRows),
+        headers: withStatusColumn(SOURCE_INACTIVE_RIDER_COLUMNS),
+      })
       const activeSummary = buildFullDataSourceActiveSummary(sourceRows, {
         windowEnd: sourceReport.windowEnd, windowDates: sourceReport.windowDates, useLatestClientData,
       })
@@ -814,6 +827,7 @@ export default function SourceWiseData({ onboardingData = [], kycData = [] }) {
             <p style={{ margin: '0.5rem 0 0', color: 'var(--text-dim)', maxWidth: '820px', fontSize: '0.9rem' }}>
               Source / city / client month summary with active rider counts (4 calendar days before the window end).
               {' '}Only active listed sources appear here. Excel includes all sources with their Source Status.
+              {' '}Excel also includes an Inactive Rider List with EV91 IDs, contact details and working dates.
               {' '}City follows each rider/client’s latest working city in the selected dates.
             </p>
           </div>
@@ -833,7 +847,7 @@ export default function SourceWiseData({ onboardingData = [], kycData = [] }) {
               className="glass"
               onClick={exportExcel}
               disabled={exporting || loading || filtersPending || sourcesLoading || !!sourceError || !exportRows.length}
-              title={sourceError ? 'Refresh the source list before exporting source statuses' : 'Download both By Client and Source Total sheets for the selected dates, city and client, including all source statuses'}
+              title={sourceError ? 'Refresh the source list before exporting source statuses' : 'Download By Client, Source Total and Inactive Rider List with EV91 ID, working dates and rider details for the selected dates, city and client, including all source statuses'}
               style={{ padding: '0.45rem 0.75rem', color: '#fff', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
             >
               {exporting ? <Loader size={14} className="spin" /> : <Download size={14} />}

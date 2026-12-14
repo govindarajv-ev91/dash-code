@@ -65,7 +65,7 @@ test('missing sources and invalid payouts never produce NaN totals', () => {
   assert.equal(report.riderRows[0].values['Week 41'], 3)
   assert.equal(report.revenueTotals['Week 41'], 0)
   assert.deepEqual(buildClientSourceReport([], options([])), {
-    riderRows: [], revenueRows: [], revenueTotals: {},
+    riderRows: [], revenueRows: [], revenueTotals: {}, orderRows: [],
   })
 })
 

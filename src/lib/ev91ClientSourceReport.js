@@ -23,7 +23,7 @@ export function clientPeriodRiderKey(row, mode = 'weekly') {
   return storedKey ? `key:${storedKey}` : `row:${row.id}`
 }
 
-/** Group payments once for both source revenue and unique rider counts. */
+/** Group payments once for source revenue, orders and unique rider counts. */
 export function buildClientSourceReport(rows, { periods, matches, sourceForRow, periodForRow, mode = 'weekly' }) {
   const bySource = new Map()
   for (const row of rows) {
@@ -32,26 +32,28 @@ export function buildClientSourceReport(rows, { periods, matches, sourceForRow, 
     const source = sourceForRow(row)
     if (!bySource.has(source)) bySource.set(source, new Map())
     const sourcePeriods = bySource.get(source)
-    if (!sourcePeriods.has(period)) sourcePeriods.set(period, { riders: new Set(), revenue: 0 })
+    if (!sourcePeriods.has(period)) sourcePeriods.set(period, { riders: new Set(), revenue: 0, orders: 0 })
     const bucket = sourcePeriods.get(period)
     bucket.riders.add(clientPeriodRiderKey(row, mode))
     // Multiple payments to one rider contribute revenue while the rider is counted once.
     bucket.revenue += grossPayoutNumber(row.gross_payout)
+    bucket.orders += grossPayoutNumber(row.orders)
   }
 
   const lastPeriod = periods.at(-1)
   const reportRows = (metric) => [...bySource.entries()].map(([source, values]) => ({
     source,
     values: Object.fromEntries([...values.entries()].map(([period, bucket]) =>
-      [period, metric === 'riders' ? bucket.riders.size : bucket.revenue]
+      [period, metric === 'riders' ? bucket.riders.size : bucket[metric]]
     )),
   })).sort((a, b) =>
     (b.values[lastPeriod] || 0) - (a.values[lastPeriod] || 0) || a.source.localeCompare(b.source)
   )
   const riderRows = reportRows('riders')
   const revenueRows = reportRows('revenue')
+  const orderRows = reportRows('orders')
   const revenueTotals = Object.fromEntries(periods.map((period) =>
     [period, revenueRows.reduce((sum, row) => sum + (row.values[period] || 0), 0)]
   ))
-  return { riderRows, revenueRows, revenueTotals }
+  return { riderRows, revenueRows, revenueTotals, orderRows }
 }

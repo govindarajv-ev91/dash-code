@@ -140,7 +140,7 @@ export function rowMatches(row, { city, client, fromDate, toDate }, mode = 'week
     (client === 'All' || comparable(row.client_name) === comparable(client))
 }
 
-export function buildRevenueReport(rows, filters, mode) {
+export function buildRevenueReport(rows, filters, mode, metric = 'gross_payout') {
   const byClient = new Map()
   const order = new Map()
   for (const row of rows) {
@@ -149,7 +149,7 @@ export function buildRevenueReport(rows, filters, mode) {
     if (!order.has(info.label)) order.set(info.label, info.start)
     const name = String(row.client_name || 'Unknown').trim() || 'Unknown'
     if (!byClient.has(name)) byClient.set(name, {})
-    byClient.get(name)[info.label] = (byClient.get(name)[info.label] || 0) + payoutNumber(row.gross_payout)
+    byClient.get(name)[info.label] = (byClient.get(name)[info.label] || 0) + payoutNumber(row[metric])
   }
   const periods = [...order.keys()].sort((a, b) => order.get(a).localeCompare(order.get(b)))
   const reportRows = [...byClient.entries()].map(([name, values]) => ({ name, values, total: periods.reduce((sum, key) => sum + (values[key] || 0), 0) })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
@@ -172,3 +172,8 @@ export function buildRiderReport(rows, filters, mode, periods) {
   return { rows: reportRows, totals, grandTotal: Object.values(totals).reduce((sum, value) => sum + value, 0) }
 }
 
+
+/** Orders sum all payment rows, including repeated riders. */
+export function buildOrderReport(rows, filters, mode) {
+  return buildRevenueReport(rows, filters, mode, 'orders')
+}

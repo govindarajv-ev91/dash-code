@@ -69,7 +69,7 @@ test('client revenue includes all sources while rider/source tables retain activ
   const tables = () => [...container.querySelectorAll('section tbody')]
   for (const mode of ['weekly', 'monthly']) {
     await act(async () => container.querySelector(`input[value="${mode}"]`).click())
-    const totals = tables().map((table, index) => table.querySelector(index < 2 ? 'tr th:last-child' : 'tr th:nth-child(2)')?.textContent)
+    const totals = tables().slice(0, 4).map((table, index) => table.querySelector(index < 2 ? 'tr th:last-child' : 'tr th:nth-child(2)')?.textContent)
     assert.deepEqual(totals, ['1,850', '2', '2', '150'])
     assert.doesNotMatch(tables()[2].textContent, /Beta Team|Unlisted|Wrong city|Unknown/)
     await act(async () => [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Export').click())
@@ -80,7 +80,7 @@ test('client revenue includes all sources while rider/source tables retain activ
     const revenue = exported.summarySheets[0].rows.at(-1)
     assert.equal(revenue.Total, 1850)
     assert.equal(exported.summarySheets[1].rows.at(-1).Total, 6)
-    assert.equal(exported.summarySheets.length, 5)
+    assert.equal(exported.summarySheets.length, 8)
     const cityRiders = exported.summarySheets[4]
     assert.equal(cityRiders.name, `${mode} City Client Riders`)
     assert.deepEqual(cityRiders.totalRowIndices, [0])
@@ -173,8 +173,9 @@ test('table radio selection shows the chosen table and preserves each source sea
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  assert.equal(container.querySelectorAll('.data-table').length, 4)
+  assert.equal(container.querySelectorAll('.data-table').length, 6)
   for (const [value, title] of [['client-revenue', /gross payout revenue/], ['client-riders', /client unique rider count/],
+    ['client-orders', /client order count/], ['source-orders', /source-wise order count/],
     ['source-riders', /source-wise rider count/], ['source-revenue', /source gross payout revenue/]]) {
     await choose(value)
     assert.equal(container.querySelectorAll('.data-table').length, 1)
@@ -187,6 +188,7 @@ test('table radio selection shows the chosen table and preserves each source sea
     assert.equal(document.querySelectorAll('.ev91-client-trend-sticky-header').length, 1)
     assert.equal(document.querySelectorAll('.ev91-client-trend-page-scrollbar').length, 1)
   }
+  await choose('source-revenue')
   await search('Search sources in payout revenue', 'Beta')
   await choose('source-riders')
   await search('Search sources in rider count', 'Alpha')
@@ -197,7 +199,7 @@ test('table radio selection shows the chosen table and preserves each source sea
   assert.match(headings()[0], /Monthly source gross payout revenue/)
   assert.equal(container.querySelector('input[name="trend-table"]:checked').value, 'source-revenue')
   await choose('all')
-  assert.equal(container.querySelectorAll('.data-table').length, 4)
+  assert.equal(container.querySelectorAll('.data-table').length, 6)
   assert.equal(container.querySelector('[aria-label="Search sources in rider count"]').value, 'Alpha')
   assert.equal(container.querySelector('[aria-label="Search sources in payout revenue"]').value, 'Beta')
 })
@@ -369,5 +371,50 @@ test('returning focus keeps tables visible during refresh, then applies source c
   await act(async () => root.render(createElement(Trend)))
   assert.deepEqual(totals(), before, 'returning to the page reuses the last successful source list')
   await act(async () => release([]))
-  assert.deepEqual(totals(), ['350', undefined, undefined, undefined])
+  assert.deepEqual(totals(), ['350', undefined, undefined, undefined, undefined, undefined])
+})
+
+
+test('order tables sum repeated rider payments and export client, source and city totals', async (t) => {
+  const previous = globalThis.__sourceSearchPayments
+  globalThis.__sourceSearchPayments = [
+    { ...previous[0], orders: 10 },
+    { ...previous[0], id: 10, week: '1626', period_start: '2026-04-13', orders: 20 },
+    { ...previous[1], orders: null },
+    { ...previous[2], orders: 7 },
+    { ...previous[2], id: 11, source_name: 'Unlisted', orders: 100 },
+  ]
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  t.after(async () => {
+    await act(async () => root.unmount()); container.remove()
+    globalThis.__sourceSearchPayments = previous
+  })
+  await act(async () => root.render(createElement(Trend)))
+  const choose = async (value) => act(async () => container.querySelector('input[value="' + value + '"]').click())
+  const total = () => container.querySelector('section tbody tr th:last-child').textContent
+  await choose('client-orders')
+  assert.equal(total(), '37', 'display includes active sources only')
+  await choose('monthly')
+  assert.equal(total(), '37', 'orders from repeated riders are summed across weeks')
+  await act(async () => [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Export').click())
+  const exported = globalThis.__sourceExport
+  assert.equal(exported.summarySheets.find((sheet) => sheet.name === 'monthly Orders').rows.at(-1).Total, 137)
+  assert.equal(exported.summarySheets.find((sheet) => sheet.name === 'monthly Source Orders').rows[0]['Apr 2026'], 137)
+  assert.equal(exported.summarySheets.find((sheet) => sheet.name === 'monthly City Client Orders').rows[0].Total, 137)
+  assert.equal(exported.rawRows.find((row) => row.id === 10).orders, 20)
+  const cityExport = () => [...container.querySelectorAll('button')].find((b) => b.textContent.includes('Export selected table by city'))
+  await act(async () => cityExport().click())
+  assert.equal(globalThis.__sourceExport.summarySheets[0].rows[0].Total, 37)
+  await choose('source-orders')
+  const input = container.querySelector('[aria-label="Search sources in order count"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, 'Alpha')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  assert.equal(total(), '30')
+  await act(async () => cityExport().click())
+  assert.deepEqual(globalThis.__sourceExport.summarySheets[0].rows.map((row) => row.Source), ['Total', 'Alpha Team'])
+  assert.equal(globalThis.__sourceExport.summarySheets[0].rows[0]['Apr 2026'], 30)
 })

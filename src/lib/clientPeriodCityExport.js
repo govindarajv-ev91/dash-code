@@ -1,11 +1,12 @@
 import { normalizeSummaryCity } from './citySummaryAliases.js'
-import { buildRevenueReport, buildRiderReport, comparable, periodInfo, rowMatches } from './clientPeriodTrendReports.js'
+import { buildRevenueReport, buildOrderReport, buildRiderReport, comparable, periodInfo, rowMatches } from './clientPeriodTrendReports.js'
 import { buildClientSourceReport } from './ev91ClientSourceReport.js'
 
 // Export the displayed metric separately for each city, keeping all cities on one sheet.
 export function buildClientPeriodCityExport({ allRows, listedRows, filters, mode, selectedTable, sourceForRow, sourceSearch = '' }) {
   const names = {
     'client-revenue': 'Client Revenue', 'client-riders': 'Client Riders',
+    'client-orders': 'Client Orders', 'source-orders': 'Source Orders',
     'source-riders': 'Source Riders', 'source-revenue': 'Source Revenue',
   }
   if (!names[selectedTable]) throw new Error('Select one table to export by city.')
@@ -23,13 +24,15 @@ export function buildClientPeriodCityExport({ allRows, listedRows, filters, mode
       const report = buildClientSourceReport(listedRows, {
         mode, periods, matches, sourceForRow, periodForRow: (row) => periodInfo(row, mode).label,
       })
-      details = (selectedTable === 'source-riders' ? report.riderRows : report.revenueRows)
+      details = (selectedTable === 'source-riders' ? report.riderRows : selectedTable === 'source-orders' ? report.orderRows : report.revenueRows)
         .filter((row) => comparable(row.source).includes(comparable(sourceSearch)))
         .map((row) => ({ name: row.source, values: row.values }))
     } else {
       const report = selectedTable === 'client-revenue'
         ? buildRevenueReport(allRows.filter(matches), filters, mode)
-        : buildRiderReport(listedRows.filter(matches), filters, mode, periods)
+        : selectedTable === 'client-orders'
+          ? buildOrderReport(listedRows.filter(matches), filters, mode)
+          : buildRiderReport(listedRows.filter(matches), filters, mode, periods)
       details = report.rows
     }
     if (!details.length) continue

@@ -1,4 +1,4 @@
-import { normalizeRows, weekHeader, canonicalWeekInfo, comparable, payoutNumber, onboardingPhone, rowMatches, buildRevenueReport, buildRiderReport, periodInfo } from './lib/clientPeriodTrendReports.js'
+import { normalizeRows, weekHeader, canonicalWeekInfo, comparable, payoutNumber, onboardingPhone, rowMatches, buildRevenueReport, buildOrderReport, buildRiderReport, periodInfo } from './lib/clientPeriodTrendReports.js'
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, Download, Loader, RefreshCw, Search, Table2, Users, X } from 'lucide-react'
 import { endOfMonth, format, parseISO, startOfMonth } from 'date-fns'
@@ -48,7 +48,9 @@ const TABLE_OPTIONS = [
   { value: 'all', label: 'All tables' },
   { value: 'client-revenue', label: 'Client payout revenue' },
   { value: 'client-riders', label: 'Client rider count' },
+  { value: 'client-orders', label: 'Client order count' },
   { value: 'source-riders', label: 'Source rider count' },
+  { value: 'source-orders', label: 'Source order count' },
   { value: 'source-revenue', label: 'Source payout revenue' },
 ]
 
@@ -104,6 +106,7 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
   const [selectedTable, setSelectedTable] = useState('all')
   const [sourceRiderSearch, setSourceRiderSearch] = useState('')
   const [sourceRevenueSearch, setSourceRevenueSearch] = useState('')
+  const [sourceOrderSearch, setSourceOrderSearch] = useState('')
 
   useLayoutEffect(() => {
     const stopHorizontalScroll = attachClientPeriodHorizontalScroll(pageRef.current)
@@ -241,6 +244,8 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
   const monthlyReport = useMemo(() => viewMode === 'monthly' ? buildRevenueReport(allOrderRows, filters, 'monthly') : EMPTY_PERIOD_REPORT, [allOrderRows, filters, viewMode])
   const monthlyRiderReport = useMemo(() => viewMode === 'monthly' ? buildRiderReport(orderRows, filters, 'monthly', monthlyReport.periods) : EMPTY_PERIOD_REPORT, [orderRows, filters, monthlyReport.periods, viewMode])
 
+  const activeOrderReport = useMemo(() => buildOrderReport(orderRows, filters, viewMode), [orderRows, filters, viewMode])
+
   const activeReport = viewMode === 'monthly' ? monthlyReport : { periods: weeklyReport.weeks, periodStarts: weeklyReport.weekStarts, rows: weeklyReport.rows, totals: weeklyReport.totals, grandTotal: weeklyReport.grandTotal }
   const activeRiderReport = viewMode === 'monthly' ? monthlyRiderReport : weeklyRiderReport
   const sourceReport = useMemo(() => buildClientSourceReport(orderRows, {
@@ -265,6 +270,12 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
   const visibleSourceRevenueRows = useMemo(() => sourceReport.revenueRows.filter((row) =>
     comparable(row.source).includes(comparable(sourceRevenueSearch))
   ), [sourceReport.revenueRows, sourceRevenueSearch])
+  const visibleSourceOrderRows = useMemo(() => sourceReport.orderRows.filter((row) =>
+    comparable(row.source).includes(comparable(sourceOrderSearch))
+  ), [sourceReport.orderRows, sourceOrderSearch])
+  const sourceOrderTotals = Object.fromEntries(activeReport.periods.map((period) =>
+    [period, visibleSourceOrderRows.reduce((sum, row) => sum + (row.values[period] || 0), 0)]
+  ))
   const sourceRiderTotals = Object.fromEntries(activeReport.periods.map((period) =>
     [period, visibleSourceRiderRows.reduce((sum, row) => sum + (row.values[period] || 0), 0)]
   ))
@@ -298,6 +309,7 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
       // and source searches, including periods with only unlisted sources.
       const exportRevenue = buildRevenueReport(exportRows, filters, viewMode)
       const periods = exportRevenue.periods
+      const exportOrders = buildOrderReport(exportRows, filters, viewMode)
       const exportRiders = buildRiderReport(exportRows, filters, viewMode, periods)
       const cityRiders = buildClientPeriodCityExport({
         allRows: exportRows,
@@ -306,6 +318,7 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
         mode: viewMode,
         selectedTable: 'client-riders',
       }).summarySheets[0]
+      const cityOrders = buildClientPeriodCityExport({ allRows: exportRows, listedRows: exportRows, filters, mode: viewMode, selectedTable: 'client-orders' }).summarySheets[0]
       const exportSources = buildClientSourceReport(exportRows, {
         mode: viewMode,
         periods,
@@ -332,6 +345,12 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
           { name: `${viewMode} Sources`, rows: sourceExport, totalRowIndex: 0 },
           { name: `${viewMode} Source Revenue`, rows: sourceRevenueExport, totalRowIndex: 0 },
           { ...cityRiders, name: `${viewMode} City Client Riders` },
+          { name: `${viewMode} Orders`, rows: matrix(exportOrders.rows, exportOrders), totalRowIndex: exportOrders.rows.length },
+          { name: `${viewMode} Source Orders`, rows: [
+            { Source: 'Total', ...Object.fromEntries(periods.map((period) => [period, exportSources.orderRows.reduce((sum, row) => sum + (row.values[period] || 0), 0)])) },
+            ...exportSources.orderRows.map((row) => ({ Source: row.source, ...Object.fromEntries(periods.map((period) => [period, row.values[period] || 0])) })),
+          ], totalRowIndex: 0 },
+          { ...cityOrders, name: `${viewMode} City Client Orders` },
         ],
       }, `ev91-client-trend-${viewMode}-${todayKey()}.xlsx`)
     } catch (err) {
@@ -349,7 +368,7 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
       const { downloadClientPeriodExcel } = await import('./lib/clientPeriodExcelExport')
       const report = buildClientPeriodCityExport({
         allRows: allOrderRows, listedRows: orderRows, filters, mode: viewMode, selectedTable, sourceForRow,
-        sourceSearch: selectedTable === 'source-riders' ? sourceRiderSearch : sourceRevenueSearch,
+        sourceSearch: selectedTable === 'source-riders' ? sourceRiderSearch : selectedTable === 'source-orders' ? sourceOrderSearch : sourceRevenueSearch,
       })
       await downloadClientPeriodExcel(report, `ev91-${selectedTable}-city-wise-${viewMode}-${todayKey()}.xlsx`)
     } catch (err) {
@@ -366,6 +385,7 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
     setClient('All')
     setSourceRiderSearch('')
     setSourceRevenueSearch('')
+    setSourceOrderSearch('')
   }
 
   const selectTable = (value) => {
@@ -386,8 +406,8 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
         <div>
           <button type="button" className="fsr-export-btn" aria-expanded={showSchedule} onClick={() => setShowSchedule(!showSchedule)}>Auto send</button>
           <h1><Table2 size={22} /> EV91 Client Period Trend</h1>
-          <p>Rider Payment Data · weekly gross payout revenue and source-wise rider count</p>
-          <p>Client payout revenue includes all sources. Rider counts and source tables show active listed sources. Exports include all sources for the selected dates, city and client.</p>
+          <p>Rider Payment Data · weekly gross payout revenue, rider counts and order counts</p>
+          <p>Client payout revenue includes all sources. Rider counts, order counts and source tables show active listed sources. Exports include all sources for the selected dates, city and client.</p>
         </div>
         <div className="ev91-client-trend-actions">
           <button type="button" className="fsr-export-btn ev91-client-trend-action" onClick={refreshSources} disabled={sourcesLoading}>
@@ -489,6 +509,19 @@ export default function Ev91ClientPeriodTrend({ onboardingData = EMPTY_ONBOARDIN
             </> : <tr><td colSpan={activeReport.periods.length + 1}>{sourceRevenueSearch.trim() ? 'No sources match your search.' : 'No source revenue data for the selected filters.'}</td></tr>}
           </tbody>
         </table>
+      </section>}
+      {(selectedTable === 'all' || selectedTable === 'client-orders') && <section className="glass" style={{ padding: '1rem', marginTop: '1rem', overflowX: 'auto' }}>
+        <div className="table-header"><h3><Table2 size={16} /> {viewMode === 'monthly' ? 'Monthly' : 'Weekly'} client order count</h3><span>Orders summed across payment rows; same filters</span></div>
+        <table className="data-table"><thead><tr><th style={{ ...frozenClientStyle, zIndex: 5 }}>Client</th>{activeReport.periods.map((period) => <th key={period}>{viewMode === 'weekly' ? <><div>{weekHeader(period, activeReport.periodStarts[period]).weekNumber}</div><small style={{ fontWeight: 400, whiteSpace: 'nowrap' }}>{weekHeader(period, activeReport.periodStarts[period]).range}</small></> : period}</th>)}<th>Total</th></tr></thead><tbody>
+          {activeOrderReport.rows.length ? <><tr><th style={frozenClientStyle}>Total</th><PeriodValueCells periods={activeReport.periods} values={activeOrderReport.totals} header /><th>{activeOrderReport.grandTotal.toLocaleString('en-IN')}</th></tr>{activeOrderReport.rows.map((row) => <tr key={row.name}><td style={frozenClientStyle}>{row.name}</td><PeriodValueCells periods={activeReport.periods} values={row.values} /><td>{row.total.toLocaleString('en-IN')}</td></tr>)}</> : <tr><td colSpan={activeReport.periods.length + 2}>No order data for the selected filters.</td></tr>}
+        </tbody></table>
+      </section>}
+      {(selectedTable === 'all' || selectedTable === 'source-orders') && <section className="glass" style={{ padding: '1rem', marginTop: '1rem', overflowX: 'auto' }}>
+        <div className="table-header"><h3><Table2 size={16} /> {viewMode === 'monthly' ? 'Monthly' : 'Weekly'} source-wise order count</h3><span>Orders summed across payment rows · last column: highest to lowest</span></div>
+        <SourceSearch label="Search sources in order count" value={sourceOrderSearch} onChange={setSourceOrderSearch} />
+        <table className="data-table"><thead><tr><th style={{ ...frozenSourceStyle, zIndex: 5 }}>Source</th>{activeReport.periods.map((period) => <th key={period}>{viewMode === 'weekly' ? <><div>{weekHeader(period, activeReport.periodStarts[period]).weekNumber}</div><small style={{ fontWeight: 400, whiteSpace: 'nowrap' }}>{weekHeader(period, activeReport.periodStarts[period]).range}</small></> : period}</th>)}</tr></thead><tbody>
+          {visibleSourceOrderRows.length ? <><tr><th style={frozenSourceStyle}>Total</th><PeriodValueCells periods={activeReport.periods} values={sourceOrderTotals} header /></tr>{visibleSourceOrderRows.map((row) => <tr key={row.source}><td style={frozenSourceStyle}>{row.source}</td><PeriodValueCells periods={activeReport.periods} values={row.values} /></tr>)}</> : <tr><td colSpan={activeReport.periods.length + 1}>{sourceOrderSearch.trim() ? 'No sources match your search.' : 'No source-wise data for the selected filters.'}</td></tr>}
+        </tbody></table>
       </section>}
       {loading ? <div className="page-loading"><Loader className="spin" size={18} /> Loading Rider Payment Data...</div> : null}
       {error ? <div className="glass" style={{ marginTop: '1rem', padding: '1rem', color: '#f87171' }}>{error}</div> : null}
